@@ -13,6 +13,14 @@ local RULESETS = {
 	{ name = "Hardcore",			rules = { PvPRuleset = false,	RPRuleset = false,	HardcoreRuleset = true } },
 }
 
+-- Hardcore is not live yet (announced for after launch), so whether it can be combined with the other rules is unknown.
+-- Hardcore characters can only interact with each other, so they must never be grouped with characters of another ruleset.
+local HARDCORE_COMBINATIONS = {
+	{ PvPRuleset = true,		RPRuleset = false,	HardcoreRuleset = true },
+	{ PvPRuleset = false,	RPRuleset = true,		HardcoreRuleset = true },
+	{ PvPRuleset = true,		RPRuleset = true,		HardcoreRuleset = true },
+}
+
 -- The Forever profile uses the Roleplay ruleset
 local RULESET = "Roleplay"
 
@@ -36,6 +44,14 @@ describe("Forever", function()
 				local DS = BootOnRuleset(ruleset.rules).DataStore
 				expect.equal(DS.ThisRealm, ruleset.name)
 				expect.equal(DS.ThisCharKey, "Default." .. ruleset.name .. "." .. PLAYER)
+			end)
+		end
+
+		for _, rules in ipairs(HARDCORE_COMBINATIONS) do
+			local label = (rules.PvPRuleset and "PvP " or "") .. (rules.RPRuleset and "Roleplay " or "")
+			it("on Hardcore combined with " .. label .. "rules, uses Hardcore as its realm", function()
+				local DS = BootOnRuleset(rules).DataStore
+				expect.equal(DS.ThisRealm, "Hardcore")
 			end)
 		end
 
