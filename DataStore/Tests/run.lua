@@ -26,6 +26,7 @@ local specs = {
 	"characters_spec",
 	"guilds_spec",
 	"sessions_spec",
+	"forever_spec",
 }
 
 -- Globals available to every spec file
