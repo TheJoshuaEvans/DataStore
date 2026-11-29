@@ -203,6 +203,18 @@ describe("Forever", function()
 			expect.isNil(ds:SavedVariables().DataStore_GuildIDs.Set["Default.." .. GUILD])
 			expect.equal(DS:GetGuildName(DS.ThisCharKey), GUILD)
 		end)
+
+		it("leaves the old key as it is if the character already has a ruleset key", function()
+			-- ex: after using an older version of DataStore again, then updating
+			local sv = OldSavedVariables()
+			sv.DataStore_CharacterIDs = fixtures.SetAndList({ NEW_KEY, OLD_KEY })		-- 1 : new key, 2 : old key
+
+			local DS = Boot({ savedVariables = sv }).DataStore
+
+			expect.equal(DS.ThisCharID, 1)
+			expect.equal(DS:GetCharacterID(NEW_KEY), 1)
+			expect.equal(DS:GetCharacterID(OLD_KEY), 2)
+		end)
 	end)
 
 	describe("guilds", function()
@@ -244,4 +256,19 @@ describe("Forever", function()
 			expect.equal(DS.ThisCharKey, "Default.." .. PLAYER)
 		end)
 	end)
+end)
+
+describe("Rulesets on realm based clients", function()
+	-- Other clients may also have a game rules API. Rulesets are a Forever concept : the realm must always be used.
+	for _, clientName in ipairs(clients.RealmBased) do
+		it(clientName .. " uses the realm, even if the ruleset game rules exist and are active", function()
+			local client = clients.Get(clientName)
+			local DS = Sandbox.Boot(clientName, {
+				client = { gameRules = { PvPRuleset = true, RPRuleset = true, HardcoreRuleset = true } },
+			}).DataStore
+
+			expect.equal(DS.ThisRealm, client.realm)
+			expect.equal(DS.ThisCharKey, "Default." .. client.realm .. "." .. client.playerName)
+		end)
+	end
 end)
