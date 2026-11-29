@@ -343,6 +343,7 @@ describe("Forever", function()
 			local DS = ds.DataStore
 
 			expect.equal(DS.ThisCharID, 1)
+			expect.equal(DS:GetCharacterIDByGUID(GUID), 1)
 			expect.isNil(DS:GetCharacterID(OLD_KEY))
 			expect.isNil(ds.env.DataStore_Containers_Characters[3])
 			expect.same(ds.env.DataStore_Containers_Characters[1], { saved = "first" })
