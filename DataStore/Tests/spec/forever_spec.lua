@@ -239,7 +239,7 @@ describe("Forever", function()
 	describe("without the ruleset API", function()
 		-- Should the game rules API ever disappear, DataStore must keep working as it did before rulesets.
 		it("falls back to the realm name", function()
-			local DS = BootOnRuleset(nil).DataStore
+			local DS = BootOnRuleset(false).DataStore		-- false : no game rules API (nil would keep the profile's)
 			expect.equal(DS.ThisRealm, "")
 			expect.equal(DS.ThisCharKey, "Default.." .. PLAYER)
 		end)
