@@ -28,6 +28,19 @@ local function Boot(options)
 	return Sandbox.Boot("Forever", options)
 end
 
+-- Boots like the game, with a module : modules load, and register their tables, between ADDON_LOADED and PLAYER_LOGIN
+local function BootWithModule(options)
+	local ds = Sandbox.Load("Forever", options):FireAddonLoaded()
+
+	ds.DataStore:RegisterModule({
+		addon = {},
+		addonName = "DataStore_Containers",
+		characterIdTables = { ["DataStore_Containers_Characters"] = {} },
+	})
+
+	return ds:FireLogin()
+end
+
 -- Boots on a given ruleset
 local function BootOnRuleset(rules, options)
 	options = options or {}
@@ -122,7 +135,7 @@ describe("Forever", function()
 	end)
 
 	describe("data saved before rulesets were supported", function()
-		-- Before rulesets, every Forever character was saved with an empty realm : "Default..Name"
+		-- Since the Nov 20, 2026 hotfix, GetRealmName() returns "" on Forever : characters were saved with an empty realm, "Default..Name"
 		local OLD_KEY = "Default.." .. PLAYER
 		local NEW_KEY = "Default." .. RULESET .. "." .. PLAYER
 
@@ -204,16 +217,142 @@ describe("Forever", function()
 			expect.equal(DS:GetGuildName(DS.ThisCharKey), GUILD)
 		end)
 
-		it("leaves the old key as it is if the character already has a ruleset key", function()
-			-- ex: after using an older version of DataStore again, then updating
-			local sv = OldSavedVariables()
-			sv.DataStore_CharacterIDs = fixtures.SetAndList({ NEW_KEY, OLD_KEY })		-- 1 : new key, 2 : old key
+	end)
 
-			local DS = Boot({ savedVariables = sv }).DataStore
+	describe("data saved before the realm was hidden", function()
+		-- Until the Nov 20, 2026 hotfix, GetRealmName() returned a hidden server name on Forever (ex: "CAMWOW US2 Realm 11 RP").
+		local PRE_HOTFIX_REALM = "CAMWOW US2 Realm 11 RP"
+		local PRE_HOTFIX_KEY = "Default." .. PRE_HOTFIX_REALM .. "." .. PLAYER
+		local NEW_KEY = "Default." .. RULESET .. "." .. PLAYER
+
+		local function PreHotfixSavedVariables()
+			local sv = fixtures.SavedVariables({
+				characters = {
+					PRE_HOTFIX_KEY,											-- 1 : the character logging in
+					"Default." .. PRE_HOTFIX_REALM .. ".Bram Ironfoot",	-- 2 : another character, ruleset unknown until it logs in
+				},
+				guids = { "Player-7055-00000005", "Player-7055-00000006" },
+			})
+			sv.DataStore_Containers_Characters = { [1] = { owner = PLAYER }, [2] = { owner = "Bram Ironfoot" } }
+			return sv
+		end
+
+		it("moves the current character to its ruleset, with the same ID", function()
+			local DS = BootWithModule({ savedVariables = PreHotfixSavedVariables() }).DataStore
+
+			expect.equal(DS.ThisCharKey, NEW_KEY)
+			expect.equal(DS.ThisCharID, 1)
+			expect.equal(DS:GetCharacterKey(1), NEW_KEY)
+			expect.isNil(DS:GetCharacterID(PRE_HOTFIX_KEY))
+		end)
+
+		it("keeps the character's data in the other modules", function()
+			local ds = BootWithModule({ savedVariables = PreHotfixSavedVariables() })
+			expect.same(ds.env.DataStore_Containers_Characters[1], { owner = PLAYER })
+		end)
+
+		it("leaves the other characters of that realm as they are, until they log in", function()
+			local ds = BootWithModule({ savedVariables = PreHotfixSavedVariables() })
+
+			expect.equal(ds.DataStore:GetCharacterID("Default." .. PRE_HOTFIX_REALM .. ".Bram Ironfoot"), 2)
+			expect.same(ds.env.DataStore_Containers_Characters[2], { owner = "Bram Ironfoot" })
+		end)
+
+		it("moves the character's guild to its ruleset, with the same ID", function()
+			local GUILD = "Order of Dawn"
+			local sv = PreHotfixSavedVariables()
+			sv.DataStore_GuildIDs = fixtures.SetAndList({ "Default." .. PRE_HOTFIX_REALM .. "." .. GUILD })
+			sv.DataStore_CharacterGuilds = { [1] = 1 }
+			sv.DataStore_GuildFactions = { [1] = "Alliance" }
+
+			local ds = Boot({ client = { guild = { name = GUILD } }, savedVariables = sv }):FireEvent("PLAYER_GUILD_UPDATE")
+			local guildKey = "Default." .. RULESET .. "." .. GUILD
+
+			expect.equal(ds.DataStore:GetGuild(), guildKey)
+			expect.equal(ds:SavedVariables().DataStore_GuildIDs.Set[guildKey], 1)
+		end)
+
+		it("never moves a character of another account", function()
+			local OTHER_ACCOUNT_KEY = "Imported." .. PRE_HOTFIX_REALM .. "." .. PLAYER
+			local DS = Boot({ savedVariables = fixtures.SavedVariables({ characters = { OTHER_ACCOUNT_KEY } }) }).DataStore
+
+			expect.equal(DS:GetCharacterID(OTHER_ACCOUNT_KEY), 1)
+			expect.equal(DS.ThisCharID, 2)
+		end)
+	end)
+
+	describe("duplicates of the current character", function()
+		-- A character used before and after the hotfix was saved twice : under its pre-hotfix realm, then under an empty realm.
+		-- The most recent entry is kept : only it has the current state of what is saved when visiting something (bank, mail...).
+		local PRE_HOTFIX_KEY = "Default.CAMWOW US2 Realm 11 RP." .. PLAYER
+		local OLD_KEY = "Default.." .. PLAYER
+		local NEW_KEY = "Default." .. RULESET .. "." .. PLAYER
+		local GUID = "Player-7055-00000005"
+
+		local function DuplicatesSavedVariables(keys)
+			local sv = fixtures.SavedVariables({
+				characters = { keys[1], "Default..Bram Ironfoot", keys[2] },		-- 1 and 3 : the character logging in
+				guids = { GUID, "Player-7055-00000006", GUID },
+			})
+			sv.DataStore_Containers_Characters = { [1] = { saved = "first" }, [2] = { owner = "Bram Ironfoot" }, [3] = { saved = "last" } }
+			return sv
+		end
+
+		local function BootWithDuplicates(keys)
+			return BootWithModule({ savedVariables = DuplicatesSavedVariables(keys or { PRE_HOTFIX_KEY, OLD_KEY }) })
+		end
+
+		it("keeps the most recent entry, moved to the ruleset", function()
+			local DS = BootWithDuplicates().DataStore
+
+			expect.equal(DS.ThisCharID, 3)
+			expect.equal(DS:GetCharacterKey(3), NEW_KEY)
+			expect.isNil(DS:GetCharacterID(OLD_KEY))
+		end)
+
+		it("deletes the older entry", function()
+			local DS = BootWithDuplicates().DataStore
+
+			expect.isNil(DS:GetCharacterID(PRE_HOTFIX_KEY))
+			expect.keys(DS:GetRealms(), { RULESET, "" })		-- "" : Bram, until he logs in
+		end)
+
+		it("deletes the data of the older entry in all modules", function()
+			local ds = BootWithDuplicates()
+			local data = ds.env.DataStore_Containers_Characters
+
+			expect.isNil(data[1])
+			expect.same(data[3], { saved = "last" })
+		end)
+
+		it("finds the character by its GUID", function()
+			local DS = BootWithDuplicates().DataStore
+			expect.equal(DS:GetCharacterIDByGUID(GUID), 3)
+		end)
+
+		it("never deletes another character", function()
+			local ds = BootWithDuplicates()
+
+			expect.equal(ds.DataStore:GetCharacterID("Default..Bram Ironfoot"), 2)
+			expect.same(ds.env.DataStore_Containers_Characters[2], { owner = "Bram Ironfoot" })
+		end)
+
+		it("keeps the ruleset entry if there is one, and deletes the others", function()
+			-- ex: after using an older version of DataStore again, then updating
+			local ds = BootWithDuplicates({ NEW_KEY, OLD_KEY })
+			local DS = ds.DataStore
 
 			expect.equal(DS.ThisCharID, 1)
-			expect.equal(DS:GetCharacterID(NEW_KEY), 1)
-			expect.equal(DS:GetCharacterID(OLD_KEY), 2)
+			expect.isNil(DS:GetCharacterID(OLD_KEY))
+			expect.isNil(ds.env.DataStore_Containers_Characters[3])
+			expect.same(ds.env.DataStore_Containers_Characters[1], { saved = "first" })
+		end)
+
+		it("does nothing more in the next session", function()
+			local first = BootWithDuplicates()
+			local second = Boot({ savedVariables = first:SavedVariables() })
+
+			expect.same(second:SavedVariables().DataStore_CharacterIDs, first:SavedVariables().DataStore_CharacterIDs)
 		end)
 	end)
 
